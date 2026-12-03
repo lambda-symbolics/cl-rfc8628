@@ -96,6 +96,7 @@
    #:oauth-credentials-source-path
    #:oauth-error-code
    ;; device authentication protocol
+   #:device-authentication-await-poll
    #:device-authentication-client
    #:device-authentication-client-clock-function
    #:device-authentication-client-id

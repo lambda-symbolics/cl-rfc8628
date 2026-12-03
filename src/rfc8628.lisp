@@ -204,8 +204,7 @@
 
 (defun rfc8628-device-authentication-poll-for-tokens (client authorization)
   "Poll CLIENT's token endpoint until AUTHORIZATION succeeds, fails, or expires."
-  (let* ((clock    (device-authentication-client-clock-function client))
-         (deadline
+  (let* ((deadline
            (+ (rfc8628-device-authorization-issued-at authorization)
               (min (device-authentication-client-poll-timeout client)
                    (rfc8628-device-authorization-expires-in authorization))))
@@ -224,17 +223,10 @@
     (loop
       ;; Sleep before polling: an immediate poll on a fresh code only returns
       ;; authorization_pending and can trigger a slow_down response.
-      (let ((now (funcall clock)))
-        (when (>= now deadline)
-          (device-authentication-fail
-           :stage   ':poll
-           :message "Device authentication timed out before approval."))
-        (funcall (device-authentication-client-sleep-function client)
-                 (min interval (- deadline now)))
-        (when (>= (funcall clock) deadline)
-          (device-authentication-fail
-           :stage   ':poll
-           :message "Device authentication timed out before approval.")))
+      (unless (device-authentication-await-poll client deadline interval)
+        (device-authentication-fail
+         :stage   ':poll
+         :message "Device authentication timed out before approval."))
       (multiple-value-bind (body status response-headers)
           (device-authentication-invoke-request
            :client  client

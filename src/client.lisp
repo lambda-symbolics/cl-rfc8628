@@ -358,3 +358,14 @@ to join their own condition hierarchy.")
   "Return monotonically increasing process time in seconds."
   (/ (get-internal-real-time)
      internal-time-units-per-second))
+
+(defun device-authentication-await-poll (client deadline delay)
+  "Wait up to DELAY seconds and return T if a poll can start before DEADLINE.
+DEADLINE is an absolute time on the monotonic clock of CLIENT.
+Return NIL without sleeping if the deadline has already been reached."
+  (let* ((clock     (device-authentication-client-clock-function client))
+         (remaining (- deadline (funcall clock))))
+    (when (plusp remaining)
+      (funcall (device-authentication-client-sleep-function client)
+               (min delay remaining))
+      (< (funcall clock) deadline))))

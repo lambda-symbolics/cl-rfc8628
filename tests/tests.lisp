@@ -143,6 +143,28 @@
 
 ;;;; -- Complete Flow --
 
+(defun test-await-poll ()
+  "Test that polling waits are capped and polls cannot start at the deadline."
+  (let ((now    100)
+        (sleeps nil))
+    (let ((client
+            (client-create
+             :request-function (lambda (&rest arguments)
+                                 (declare (ignore arguments))
+                                 (error "Waiting must not send a request."))
+             :clock-function   (lambda () now)
+             :sleep-function   (lambda (seconds)
+                                 (push seconds sleeps)
+                                 (incf now seconds)))))
+      (check (eq t (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "a wait ending before expiry allows a poll")
+      (check (null (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "a capped wait ending at expiry prevents a poll")
+      (check (null (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "an expired deadline prevents a poll")
+      (check (equal (reverse sleeps) '(3 2))
+             "the first wait uses the delay, the second is capped, and expiry skips sleep"))))
+
 (defun test-complete-flow ()
   "Exercise request, pending and slow_down polls, and secure publication."
   (let ((requests            nil)
@@ -373,6 +395,7 @@
   (setf *assertions* 0)
   (test-support)
   (test-client-configuration)
+  (test-await-poll)
   (test-complete-flow)
   (test-rejections)
   (test-request-code-validation)
