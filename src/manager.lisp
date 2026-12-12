@@ -274,6 +274,34 @@ generation already does."))
        (equal (oauth-credentials-refresh-token left)
               (oauth-credentials-refresh-token right))))
 
+(defun credential-manager--refresh-candidate (manager stale)
+  "Reread the primary source and return credentials and the token to exchange.
+Only a fresh replacement for STALE may skip exchange, indicated by a NIL token."
+  (let* ((latest      (credential-source-load (credential-manager-primary-source manager)))
+         (changed-p   (and latest (not (oauth-credentials-refresh-identity-equal-p latest stale))))
+         (credentials (if changed-p
+                          (credential-manager-accept-account
+                           manager (credential-manager-validate-credentials manager latest))
+                          stale))
+         (bootstrap   (credential-manager-bootstrap-source manager))
+         (pathname    (and bootstrap (credential-source-pathname bootstrap)))
+         (token       (oauth-credentials-refresh-token credentials)))
+    (when (and pathname (equal (oauth-credentials-source-path credentials) pathname))
+      (error *token-refresh-failed-class*
+             :message (format nil "~A bootstrap credentials must not be refreshed through this manager."
+                              (credential-source-label bootstrap))
+             :status nil :response nil))
+    (cond
+      ((and changed-p (not (credentials-needs-refresh-p credentials)))
+       (values credentials nil))
+      ((non-empty-string-p token)
+       (values credentials token))
+      (t
+       (error *token-refresh-failed-class*
+              :message (format nil "These credentials cannot refresh; ~A."
+                               (credential-manager-login-hint manager))
+              :status nil :response nil)))))
+
 (defun credential-manager-refresh (manager stale-credentials)
   "Refresh STALE-CREDENTIALS with one in-process exchange per token generation."
   (credential-manager-accept-account manager stale-credentials)
@@ -323,46 +351,11 @@ generation already does."))
              (with-lock-held ((credential-manager-refresh-lock manager))
                (when (credential-manager--refresh-in-progress-p manager)
                  (return-from select-action
-                   (values ':wait nil nil
-                           (credential-manager--refresh-generation manager))))
-               (let* ((primary-source   (credential-manager-primary-source manager))
-                      (bootstrap-source (credential-manager-bootstrap-source manager))
-                      (bootstrap-pathname
-                        (and bootstrap-source
-                             (credential-source-pathname bootstrap-source)))
-                      (latest           (credential-source-load primary-source))
-                      (latest-different-p
-                        (and latest
-                             (not (oauth-credentials-refresh-identity-equal-p
-                                   latest stale-credentials))))
-                      (credentials
-                        (if latest-different-p
-                            (credential-manager-accept-account
-                             manager
-                             (credential-manager-validate-credentials manager latest))
-                            stale-credentials))
-                      (refresh-token
-                        (oauth-credentials-refresh-token credentials)))
-                 (when (and bootstrap-pathname
-                            (equal (oauth-credentials-source-path credentials)
-                                   bootstrap-pathname))
-                   (error *token-refresh-failed-class*
-                          :message
-                          (format nil
-                                  "~A bootstrap credentials must not be refreshed through this manager."
-                                  (credential-source-label bootstrap-source))
-                          :status   nil
-                          :response nil))
-                 (when (and latest-different-p
-                            (not (credentials-needs-refresh-p latest)))
-                   (return-from select-action
-                     (values ':return credentials nil nil)))
-                 (unless (non-empty-string-p refresh-token)
-                   (error *token-refresh-failed-class*
-                          :message  (format nil "These credentials cannot refresh; ~A."
-                                            (credential-manager-login-hint manager))
-                          :status   nil
-                          :response nil))
+                   (values ':wait nil (credential-manager--refresh-generation manager))))
+               (multiple-value-bind (credentials token)
+                   (credential-manager--refresh-candidate manager stale-credentials)
+                 (unless token
+                   (return-from select-action (values ':return credentials nil)))
                  (incf (credential-manager--refresh-epoch manager))
                  (let ((generation
                          (make-instance
@@ -372,7 +365,7 @@ generation already does."))
                      (funcall record-leader generation)
                      (setf (credential-manager--refresh-generation manager) generation
                            (credential-manager--refresh-in-progress-p manager) t))
-                   (values ':lead credentials refresh-token generation)))))
+                   (values ':lead credentials generation)))))
 
            (complete-success (generation refreshed publish-p)
              "Publish REFRESHED and notify waiters for GENERATION."
@@ -388,7 +381,7 @@ generation already does."))
     (loop
       (let ((leader-generation nil))
         (unwind-protect
-             (multiple-value-bind (action credentials refresh-token generation)
+             (multiple-value-bind (action credentials generation)
                  (select-action
                   (lambda (selected-generation)
                     (setf leader-generation selected-generation)))
@@ -409,7 +402,7 @@ generation already does."))
                          (lambda ()
                            (multiple-value-bind (refreshed publish-p)
                                (credential-manager--exchange-latest
-                                manager credentials refresh-token)
+                                manager credentials)
                              (complete-success generation refreshed publish-p)))))
                     (error (condition)
                       (finish-generation
@@ -418,19 +411,14 @@ generation already does."))
           (when leader-generation
             (finish-generation leader-generation ':abandoned)))))))
 
-(defun credential-manager--exchange-latest (manager credentials refresh-token)
-  "Exchange REFRESH-TOKEN unless the primary source already holds a newer rotation.
-
-The refresh leader calls this under the refresh lock, so a rotation another
-process published while this one waited is adopted instead of spending its
-predecessor. Return the credentials and whether the caller must publish them."
-  (let ((latest (credential-source-load (credential-manager-primary-source manager))))
-    (if (and latest
-             (not (oauth-credentials-refresh-identity-equal-p latest credentials)))
-        (values (credential-manager-accept-account
-                 manager (credential-manager-validate-credentials manager latest))
-                nil)
-        (credential-manager-refresh-exchange manager credentials refresh-token))))
+(defun credential-manager--exchange-latest (manager credentials)
+  "Under the refresh lock, adopt a fresh rotation or exchange the latest token.
+Return the credentials and whether the caller must publish them."
+  (multiple-value-bind (latest token)
+      (credential-manager--refresh-candidate manager credentials)
+    (if token
+        (credential-manager-refresh-exchange manager latest token)
+        (values latest nil))))
 
 (defun credential-manager-credentials (manager &key force-refresh)
   "Load credentials and refresh them when expired or FORCE-REFRESH is true."

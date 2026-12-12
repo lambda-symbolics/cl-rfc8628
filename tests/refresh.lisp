@@ -307,6 +307,35 @@
                 (null (refresh-test-manager-requests manager))
                 (zerop (refresh-test-source-saves (credential-manager-primary-source manager))))
            "a rotation published while waiting for the lock is adopted unspent"))
+  (dolist (token '("sibling-refresh" nil))
+    (let* ((stale    (refresh-test--credentials :expires-at 0))
+           (rotation (refresh-test--credentials :access-token "sibling-access"
+                                                :refresh-token token :expires-at 0))
+           (manager  nil))
+      (setf manager (refresh-test--manager
+                     :stored stale
+                     :responses (list (list (refresh-test--body "access_token" "new-access") 200))
+                     :lock-action (lambda ()
+                                    (setf (refresh-test-source-credentials
+                                           (credential-manager-primary-source manager))
+                                          rotation))))
+      (let ((source (credential-manager-primary-source manager)))
+        (if token
+            (let* ((result   (cl-rfc8628:credential-manager-credentials manager))
+                   (requests (refresh-test-manager-requests manager))
+                   (request  (first requests)))
+              (check (and (string= (oauth-credentials-access-token result) "new-access")
+                          (= (length requests) 1) (getf request :locked-p)
+                          (equal token (rest (assoc "refresh_token"
+                                                   (quri:url-decode-params (getf request :content))
+                                                   :test #'string=)))
+                          (eq result (refresh-test-source-credentials source))
+                          (= (refresh-test-source-saves source) 1))
+                     "an expired rotation is exchanged under lock using its own token"))
+            (check (and (refresh-test--failure (lambda () (credential-manager-refresh manager stale)))
+                        (null (refresh-test-manager-requests manager))
+                        (zerop (refresh-test-source-saves source)))
+                   "an expired rotation without a refresh token fails without spending its predecessor")))))
   (let* ((stale   (refresh-test--credentials :expires-at 0))
          (manager nil))
     (setf manager (refresh-test--manager
