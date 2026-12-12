@@ -145,6 +145,28 @@
 
 ;;;; -- Complete Flow --
 
+(defun test-await-poll ()
+  "Test that polling waits are capped and polls cannot start at the deadline."
+  (let ((now    100)
+        (sleeps nil))
+    (let ((client
+            (client-create
+             :request-function (lambda (&rest arguments)
+                                 (declare (ignore arguments))
+                                 (error "Waiting must not send a request."))
+             :clock-function   (lambda () now)
+             :sleep-function   (lambda (seconds)
+                                 (push seconds sleeps)
+                                 (incf now seconds)))))
+      (check (eq t (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "a wait ending before expiry allows a poll")
+      (check (null (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "a capped wait ending at expiry prevents a poll")
+      (check (null (cl-rfc8628:device-authentication-await-poll client 105 3))
+             "an expired deadline prevents a poll")
+      (check (equal (reverse sleeps) '(3 2))
+             "the first wait uses the delay, the second is capped, and expiry skips sleep"))))
+
 (defun test-complete-flow ()
   "Exercise request, pending and slow_down polls, and secure publication."
   (let ((requests            nil)
@@ -166,10 +188,10 @@
                   (1
                    (values (json-encode
                             (json-object "error" "authorization_pending"))
-                           400 nil))
+                           200 nil))
                   (2
                    (values (json-encode (json-object "error" "slow_down"))
-                           400 nil))
+                           200 nil))
                   (t
                    (values (token-response) 200 nil))))
                (t
@@ -260,6 +282,11 @@
        (login (poll-responder
                (json-encode (json-object "error" "access_denied")) 400)))
      ':poll :status 400 :code "access_denied")
+    (expect-failure
+     (lambda ()
+       (login (poll-responder
+               (json-encode (json-object "error" "access_denied")) 200)))
+     ':poll :status 200 :code "access_denied")
     (expect-failure
      (lambda ()
        (login (poll-responder
@@ -384,6 +411,25 @@
     (check (not (search "MARK" marker))
            "the redaction marker never contains a secret")))
 
+(defun test-client-configuration ()
+  "Verify RFC client defaults, normalized issuer, and invalid configuration."
+  (flet ((client (issuer client-id timeout)
+           (make-instance 'rfc8628-device-authentication-client
+                          :issuer issuer :client-id client-id :poll-timeout timeout
+                          :device-code-path "/device" :token-path "/token" :scope "openid")))
+    (let ((instance (client "https://issuer.test///" "client" 5)))
+      (check (string= (cl-rfc8628:device-authentication-client-issuer instance)
+                      "https://issuer.test")
+             "the client normalizes the issuer")
+      (check (functionp (cl-rfc8628:device-authentication-client-request-function instance))
+             "the client supplies its request default")
+      (check (functionp (cl-rfc8628:device-authentication-client-poll-function instance))
+             "the client supplies its polling default"))
+    (dolist (configuration '(("///" "client" 5)
+                             ("https://issuer.test" "" 5)
+                             ("https://issuer.test" "client" 0)))
+      (expect-failure (lambda () (apply #'client configuration)) ':configuration))))
+
 
 ;;;; -- Entry --
 
@@ -391,6 +437,8 @@
   "Run the cl-rfc8628 tests and return true on success."
   (setf *assertions* 0)
   (test-support)
+  (test-client-configuration)
+  (test-await-poll)
   (test-complete-flow)
   (test-rejections)
   (test-request-code-validation)
