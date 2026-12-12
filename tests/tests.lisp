@@ -362,6 +362,12 @@
   (check (string= (jwt-subject (jwt (json-object "sub" "subject-1")))
                   "subject-1")
          "jwt-subject reads the unverified subject claim")
+  ;; The same subject encoded as raw UTF-8 and a JSON Unicode escape.
+  (dolist (token '("x.eyJzdWIiOiJBw6kifQ.y" "x.eyJzdWIiOiJBXHUwMGU5In0.y"))
+    (check (equal (jwt-subject token) "Aé")
+           "jwt-subject reads Unicode independently of JSON escaping"))
+  (check (null (jwt-subject "x.eyJzdWIiOiJB_yJ9.y"))
+         "jwt-subject rejects an invalid UTF-8 byte in a JSON string")
   (check (null (jwt-subject "not-a-jwt"))
          "jwt-subject tolerates malformed tokens")
   (check (integerp (jwt-expiration (jwt (json-object "exp" 1000))))

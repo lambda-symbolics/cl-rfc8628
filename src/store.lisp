@@ -68,9 +68,9 @@
                               (position #\. token :start (1+ first-dot)))))
         (when second-dot
           (let* ((encoded (subseq token (1+ first-dot) second-dot))
-                 (decoded (cl-base64:base64-string-to-string
-                           (padded-base64url encoded)
-                           :uri t))
+                 (octets  (cl-base64:base64-string-to-usb8-array
+                           (padded-base64url encoded) :uri t))
+                 (decoded (sb-ext:octets-to-string octets :external-format ':utf-8))
                  (payload (json-decode decoded)))
             (and (json-object-p payload) payload))))
     (error ()
