@@ -212,7 +212,8 @@ generation already does."))
            (latest         (credential-source-load primary-source)))
       (when latest
         (return-from credential-manager-import-bootstrap
-          (credential-manager-accept-account manager latest)))
+          (credential-manager-accept-account
+           manager (credential-manager-validate-credentials manager latest))))
       (when (credentials-needs-refresh-p bootstrap :window 0)
         (error *credentials-unavailable-class*
                :message        (format nil "The ~A bootstrap access token expired; ~A."

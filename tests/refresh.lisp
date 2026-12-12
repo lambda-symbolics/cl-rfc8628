@@ -324,6 +324,14 @@
   (let ((manager (refresh-test--manager
                   :class  'refresh-test-rotating-manager
                   :stored (refresh-test--credentials :access-token "unusable-access"))))
+    (check (and (handler-case
+                    (progn
+                      (cl-rfc8628:credential-manager-import-bootstrap manager (refresh-test--credentials))
+                      nil)
+                  (credentials-unavailable () t))
+                (null (cl-rfc8628:credential-manager-account-id manager))
+                (zerop (refresh-test-source-saves (credential-manager-primary-source manager))))
+           "a primary writer winning bootstrap is validated before account acceptance")
     (check (handler-case (progn (credential-manager-load manager) nil)
              (credentials-unavailable () t))
            "loaded primary credentials pass the manager's credential validation")))
