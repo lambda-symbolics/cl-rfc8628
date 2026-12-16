@@ -28,6 +28,7 @@
                 #:credential-source-pathname
                 #:credential-source-save
                 #:credentials-unavailable
+                #:device-authorization-verification-url
                 #:device-authentication-error
                 #:device-authentication-error-code
                 #:device-authentication-error-stage

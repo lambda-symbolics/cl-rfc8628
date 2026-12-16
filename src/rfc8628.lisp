@@ -169,39 +169,35 @@
                :stage        ':request-code))
             (device-code      (json-get document "device_code"))
             (user-code        (json-get document "user_code"))
-            (verification-uri (json-get document "verification_uri"))
-            (verification-uri-complete
-              (json-get document "verification_uri_complete"))
+            (complete-url     (json-get document "verification_uri_complete"))
+            (verification-url (if (non-empty-string-p complete-url)
+                                  complete-url
+                                  (json-get document "verification_uri")))
             (expires-in       (json-get document "expires_in"))
             (interval         (json-get document "interval")))
        (unless (and (non-empty-string-p device-code)
                     (non-empty-string-p user-code)
                     (rfc8628-device-authentication--valid-user-code-p user-code)
-                    (non-empty-string-p verification-uri)
+                    (non-empty-string-p verification-url)
                     (integerp expires-in)
                     (plusp expires-in))
          (device-authentication-fail
           :stage   ':request-code
           :message "The device authorization response omitted required fields."))
-       (let ((verification-url
-               (if (non-empty-string-p verification-uri-complete)
-                   verification-uri-complete
-                   verification-uri)))
-         (unless (rfc8628-device-authentication--safe-verification-url-p
-                  verification-url)
-           (device-authentication-fail
-            :stage   ':request-code
-            :message "The device authorization verification URL is not acceptable."))
-         (make-instance
-          (rfc8628-device-authentication-authorization-class client)
-          :verification-url        verification-url
-          :user-code               user-code
-          :device-authorization-id device-code
-          :poll-interval
-          (device-authentication-poll-interval (or interval 5))
-          :issued-at
-          (funcall (device-authentication-client-clock-function client))
-          :expires-in              expires-in))))))
+       (unless (rfc8628-device-authentication--safe-verification-url-p verification-url)
+         (device-authentication-fail
+          :stage   ':request-code
+          :message "The device authorization verification URL is not acceptable."))
+       (make-instance
+        (rfc8628-device-authentication-authorization-class client)
+        :verification-url        verification-url
+        :user-code               user-code
+        :device-authorization-id device-code
+        :poll-interval
+        (device-authentication-poll-interval (or interval 5))
+        :issued-at
+        (funcall (device-authentication-client-clock-function client))
+        :expires-in              expires-in)))))
 
 
 ;;;; -- Poll and Completion --

@@ -352,7 +352,7 @@
 ;;;; -- Request Code Validation --
 
 (defun test-request-code-validation ()
-  "Test rejection of malformed device authorization responses."
+  "Test that device authorization requires a safe verification URL and valid codes and expiry."
   (flet ((request-code (body)
            (device-authentication-request-code
             (client-create
@@ -360,6 +360,26 @@
              (lambda (&key method url headers content)
                (declare (ignore method url headers content))
                (values body 200 nil))))))
+    (let* ((url "https://issuer.test/activate?user_code=USER-CODE")
+           (authorization
+             (request-code
+              (json-encode
+               (json-object
+                "device_code" "device-code-1"
+                "user_code" "USER-CODE"
+                "verification_uri_complete" url
+                "expires_in" 600)))))
+      (check (equal (device-authorization-verification-url authorization) url)
+             "the complete verification URL can be supplied on its own"))
+    (expect-failure
+     (lambda ()
+       (request-code
+        (json-encode
+         (json-object
+          "device_code" "device-code-1"
+          "user_code" "USER-CODE"
+          "expires_in" 600))))
+     ':request-code)
     (expect-failure
      (lambda ()
        (request-code (json-encode (json-object "user_code" "ONLY-CODE"))))

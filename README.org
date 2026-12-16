@@ -52,6 +52,8 @@ primary source. Failures signal =DEVICE-AUTHENTICATION-ERROR= carrying a
 stage, an optional HTTP status, and a redacted OAuth error code.
 
 Omit =:scope= or pass =nil= to leave the scope out of the request.
+The response may supply =verification_uri_complete= on its own. If both
+verification URLs are present, the complete URL takes precedence.
 
 * Provider hooks
 
