@@ -167,6 +167,30 @@
       (check (equal (reverse sleeps) '(3 2))
              "the first wait uses the delay, the second is capped, and expiry skips sleep"))))
 
+(defun test-optional-scope ()
+  "Test that device requests include the scope only if configured."
+  (dolist (scope-arguments '(nil (:scope nil) (:scope "openid offline_access")))
+    (let ((parameters nil))
+      (let ((client
+              (apply #'make-instance 'rfc8628-device-authentication-client
+                     :issuer           "https://issuer.test"
+                     :client-id        "test-client"
+                     :device-code-path "/oauth2/device/code"
+                     :token-path       "/oauth2/token"
+                     :request-function (lambda (&key method url headers content)
+                                         (declare (ignore method url headers))
+                                         (setf parameters (quri:url-decode-params content))
+                                         (values (request-code-response) 200 nil))
+                     scope-arguments)))
+        (device-authentication-request-code client))
+      (let* ((scope    (getf scope-arguments :scope))
+             (expected (list (cons "client_id" "test-client"))))
+        (when scope
+          (push (cons "scope" scope) expected))
+        (check (and (= (length parameters) (length expected))
+                    (subsetp expected parameters :test #'equal))
+               "unexpected device authorization parameters for ~S" scope-arguments)))))
+
 (defun test-complete-flow ()
   "Exercise request, pending and slow_down polls, and secure publication."
   (let ((requests            nil)
@@ -412,11 +436,11 @@
            "the redaction marker never contains a secret")))
 
 (defun test-client-configuration ()
-  "Verify RFC client defaults, normalized issuer, and invalid configuration."
-  (flet ((client (issuer client-id timeout)
+  "Test that valid client settings are used and invalid settings are rejected."
+  (flet ((client (issuer client-id timeout &key (scope "openid"))
            (make-instance 'rfc8628-device-authentication-client
                           :issuer issuer :client-id client-id :poll-timeout timeout
-                          :device-code-path "/device" :token-path "/token" :scope "openid")))
+                          :device-code-path "/device" :token-path "/token" :scope scope)))
     (let ((instance (client "https://issuer.test///" "client" 5)))
       (check (string= (cl-rfc8628:device-authentication-client-issuer instance)
                       "https://issuer.test")
@@ -427,7 +451,9 @@
              "the client supplies its polling default"))
     (dolist (configuration '(("///" "client" 5)
                              ("https://issuer.test" "" 5)
-                             ("https://issuer.test" "client" 0)))
+                             ("https://issuer.test" "client" 0)
+                             ("https://issuer.test" "client" 5 :scope "")
+                             ("https://issuer.test" "client" 5 :scope 1)))
       (expect-failure (lambda () (apply #'client configuration)) ':configuration))))
 
 
@@ -439,6 +465,7 @@
   (test-support)
   (test-client-configuration)
   (test-await-poll)
+  (test-optional-scope)
   (test-complete-flow)
   (test-rejections)
   (test-request-code-validation)

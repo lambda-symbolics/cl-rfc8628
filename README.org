@@ -51,6 +51,8 @@ token document, and publishes =OAUTH-CREDENTIALS= through the manager's
 primary source. Failures signal =DEVICE-AUTHENTICATION-ERROR= carrying a
 stage, an optional HTTP status, and a redacted OAuth error code.
 
+Omit =:scope= or pass =nil= to leave the scope out of the request.
+
 * Provider hooks
 
 - =RFC8628-DEVICE-AUTHENTICATION-AUTHORIZATION-CLASS= names the pending

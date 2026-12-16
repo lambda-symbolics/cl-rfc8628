@@ -18,9 +18,10 @@
     :documentation "The issuer-relative OAuth token path.")
    (scope
     :initarg       :scope
+    :initform      nil
     :reader        rfc8628-device-authentication-client-scope
-    :type          non-empty-string
-    :documentation "The space-delimited OAuth scopes requested by this client.")
+    :type          (or null non-empty-string)
+    :documentation "The space-delimited OAuth scopes, or NIL to omit the scope parameter.")
    (request-code-parameters
     :initarg       :request-code-parameters
     :initform      nil
@@ -37,9 +38,11 @@
   "Validate shared RFC 8628 configuration and normalize the issuer."
   (let* ((issuer     (device-authentication-client-issuer client))
          (normalized (and (stringp issuer) (string-right-trim '(#\/) issuer)))
+         (scope      (rfc8628-device-authentication-client-scope client))
          (timeout    (device-authentication-client-poll-timeout client)))
     (unless (and (non-empty-string-p normalized)
                  (non-empty-string-p (device-authentication-client-id client))
+                 (or (null scope) (non-empty-string-p scope))
                  (integerp timeout) (plusp timeout))
       (device-authentication-fail :stage   ':configuration
                                   :message "Device authentication configuration is invalid."))
@@ -137,13 +140,14 @@
       nil)))
 
 (defun rfc8628-device-authentication--request-code-parameters (client)
-  "Return CLIENT's encoded device authorization form parameters."
-  (append
-   (list
-    (cons "client_id" (device-authentication-client-id client))
-    (cons "scope" (rfc8628-device-authentication-client-scope client)))
-   (copy-tree
-    (rfc8628-device-authentication-client-request-code-parameters client))))
+  "Return the device authorization form parameters for CLIENT."
+  (let ((scope (rfc8628-device-authentication-client-scope client)))
+    (append
+     (list (cons "client_id" (device-authentication-client-id client)))
+     (when scope
+       (list (cons "scope" scope)))
+     (copy-tree
+      (rfc8628-device-authentication-client-request-code-parameters client)))))
 
 (defmethod device-authentication-request-code
     ((client rfc8628-device-authentication-client))
