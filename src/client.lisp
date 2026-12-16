@@ -228,7 +228,9 @@ to join their own condition hierarchy.")
   (funcall *user-agent-function*))
 
 (defun device-authentication-request (&key method url headers content)
-  "Perform one device-flow HTTP request and return body, status, and headers."
+  "Perform one device-flow HTTP POST without following redirects.
+
+Return the body, status, and headers. Ignore the body of redirected responses."
   (unless (eq method :post)
     (device-authentication-fail
      :stage   ':transport
@@ -240,9 +242,10 @@ to join their own condition hierarchy.")
                         :content         content
                         :force-string    t
                         :keep-alive      nil
+                        :max-redirects   0
                         :connect-timeout 30
                         :read-timeout    60)
-        (values body status response-headers))
+        (values (if (<= 300 status 399) "" body) status response-headers))
     (dexador.error:http-request-failed (condition)
       (values (or (dexador.error:response-body condition) "")
               (dexador.error:response-status condition)

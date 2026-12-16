@@ -34,6 +34,7 @@
                 #:device-authentication-error-stage
                 #:device-authentication-error-status
                 #:device-authentication-login
+                #:device-authentication-request
                 #:device-authentication-request-code
                 #:json-decode
                 #:json-encode

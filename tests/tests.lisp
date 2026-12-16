@@ -426,6 +426,52 @@
      ':request-code)))
 
 
+;;;; -- Transport --
+
+(defun test-device-post-redirects ()
+  "Test that a token poll rejects redirects without forwarding the OAuth request."
+  (let ((post (fdefinition 'dexador:post)))
+    (unwind-protect
+         (dolist (status '(302 307))
+           (let* ((requests      0)
+                  (client
+                    (client-create
+                     :request-function
+                     (lambda (&key method url headers content)
+                       (if (url-suffix-p url "/oauth2/device/code")
+                           (values (request-code-response) 200 nil)
+                           (device-authentication-request :method  method
+                                                          :url     url
+                                                          :headers headers
+                                                          :content content)))))
+                  (authorization (device-authentication-request-code client)))
+             (setf (fdefinition 'dexador:post)
+                   (lambda (url &key content max-redirects &allow-other-keys)
+                     (incf requests)
+                     (check (equal url "https://issuer.test/oauth2/token")
+                            "the POST goes to the configured token endpoint")
+                     (check (eql max-redirects 0)
+                            "the transport must not forward the OAuth request")
+                     (check (equal (rest (assoc "device_code" (quri:url-decode-params content)
+                                                :test #'equal))
+                                   "device-code-1")
+                            "the POST carries the OAuth device code")
+                     (let ((headers (make-hash-table :test #'equal)))
+                       (setf (gethash "location" headers) "https://other.test/token")
+                       (cond ((> requests 1)
+                              (values (token-response) 200 nil))
+                             ((= status 307)
+                              (values (json-encode (json-object "error" "authorization_pending"))
+                                      status headers))
+                             (t
+                              (values (token-response) status headers))))))
+             (expect-failure
+              (lambda () (rfc8628-device-authentication-poll-for-tokens client authorization))
+              ':poll :status status)
+             (check (= requests 1) "the redirect ends polling after one request")))
+      (setf (fdefinition 'dexador:post) post))))
+
+
 ;;;; -- Support --
 
 (defun test-support ()
@@ -489,6 +535,7 @@
   (test-complete-flow)
   (test-rejections)
   (test-request-code-validation)
+  (test-device-post-redirects)
   (cl-rfc8628::run-manager-tests)
   (run-refresh-tests)
   (format t "~&~D cl-rfc8628 assertions passed.~%" *assertions*)
