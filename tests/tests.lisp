@@ -428,9 +428,91 @@
 
 ;;;; -- Transport --
 
+(defun call-with-device-http-response (status function)
+  "Call FUNCTION with a loopback URL and return the received HTTP requests."
+  (let* ((listener (usocket:socket-listen "127.0.0.1" 0 :element-type 'character))
+         (url      (format nil "http://127.0.0.1:~D/token" (usocket:get-local-port listener)))
+         (requests nil)
+         (failure  nil)
+         (thread   nil))
+    (unwind-protect
+         (progn
+           (setf thread
+                 (bordeaux-threads:make-thread
+                  (lambda ()
+                    (handler-case
+                        (loop repeat 2
+                              while (usocket:wait-for-input listener
+                                                            :timeout    (if requests 0.2 5)
+                                                            :ready-only t)
+                              do (let ((peer (usocket:socket-accept listener)))
+                                   (unwind-protect
+                                        (let* ((stream (usocket:socket-stream peer))
+                                               (line   (read-line stream))
+                                               (length 0))
+                                          (loop for header = (string-trim '(#\Return)
+                                                                         (read-line stream))
+                                                until (zerop (length header))
+                                                do (when (search "Content-Length:" header
+                                                                 :test #'char-equal)
+                                                     (setf length
+                                                           (parse-integer header :start 15))))
+                                          (let ((content (make-string length)))
+                                            (read-sequence content stream)
+                                            (push (cons line content) requests))
+                                          (let ((body (token-response)))
+                                            (flet ((line (&rest parts)
+                                                     (format stream "~{~A~}~C~C"
+                                                             parts #\Return #\Linefeed)))
+                                              (line "HTTP/1.1 " (if (rest requests) 200 status) " Test")
+                                              (line "Content-Type: application/json")
+                                              (line "Location: " url "/redirected")
+                                              (line "Content-Length: " (length body))
+                                              (line "Connection: close")
+                                              (line)
+                                              (write-string body stream)
+                                              (finish-output stream))))
+                                     (usocket:socket-close peer))))
+                      (error (condition)
+                        (setf failure condition))))
+                  :name "device HTTP fixture"))
+           (funcall function url))
+      (when thread
+        (bordeaux-threads:join-thread thread))
+      (usocket:socket-close listener))
+    (when failure
+      (error failure))
+    (nreverse requests)))
+
+(defun test-device-http-transport ()
+  "Test that the real Dexador API sends POST and returns redirects without following them."
+  (dolist (status '(200 302 307))
+    (let* ((content                 "client_id=test-client&device_code=device-code-1")
+           (dexador:*default-proxy* nil)
+           (requests
+             (call-with-device-http-response
+              status
+              (lambda (url)
+                (multiple-value-bind (body actual-status headers)
+                    (device-authentication-request
+                     :method  ':post
+                     :url     url
+                     :headers '(("Content-Type" . "application/x-www-form-urlencoded"))
+                     :content content)
+                  (check (= actual-status status) "the real transport preserves HTTP status")
+                  (check (equal body (if (= status 200) (token-response) ""))
+                         "the transport returns successful bodies and discards redirect bodies")
+                  (when (/= status 200)
+                    (check (equal (gethash "location" headers) (concatenate 'string url "/redirected"))
+                           "the redirect headers are preserved")))))))
+      (check (= (length requests) 1) "the real transport sends exactly one request")
+      (check (equal (string-trim '(#\Return) (first (first requests))) "POST /token HTTP/1.1")
+             "the loopback server receives a POST")
+      (check (equal (rest (first requests)) content) "the loopback server receives the OAuth form"))))
+
 (defun test-device-post-redirects ()
   "Test that a token poll rejects redirects without forwarding the OAuth request."
-  (let ((post (fdefinition 'dexador:post)))
+  (let ((request (fdefinition 'dexador:request)))
     (unwind-protect
          (dolist (status '(302 307))
            (let* ((requests      0)
@@ -445,8 +527,11 @@
                                                           :headers headers
                                                           :content content)))))
                   (authorization (device-authentication-request-code client)))
-             (setf (fdefinition 'dexador:post)
-                   (lambda (url &key content max-redirects &allow-other-keys)
+             (setf (fdefinition 'dexador:request)
+                   (lambda (url &key method content headers force-string keep-alive
+                                    max-redirects connect-timeout read-timeout)
+                     (declare (ignore headers force-string keep-alive connect-timeout read-timeout))
+                     (check (eq method :post) "the transport explicitly requests POST")
                      (incf requests)
                      (check (equal url "https://issuer.test/oauth2/token")
                             "the POST goes to the configured token endpoint")
@@ -469,7 +554,7 @@
               (lambda () (rfc8628-device-authentication-poll-for-tokens client authorization))
               ':poll :status status)
              (check (= requests 1) "the redirect ends polling after one request")))
-      (setf (fdefinition 'dexador:post) post))))
+      (setf (fdefinition 'dexador:request) request))))
 
 
 ;;;; -- Support --
@@ -535,6 +620,7 @@
   (test-complete-flow)
   (test-rejections)
   (test-request-code-validation)
+  (test-device-http-transport)
   (test-device-post-redirects)
   (cl-rfc8628::run-manager-tests)
   (run-refresh-tests)

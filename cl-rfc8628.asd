@@ -23,7 +23,7 @@
 
 (asdf:defsystem #:cl-rfc8628/tests
   :description "Tests for cl-rfc8628."
-  :depends-on  (#:cl-rfc8628)
+  :depends-on  (#:cl-rfc8628 #:usocket)
   :serial      t
   :components  ((:module     "tests"
                  :serial     t

@@ -237,14 +237,15 @@ Return the body, status, and headers. Ignore the body of redirected responses."
      :message "Device authentication supports only HTTP POST requests."))
   (handler-case
       (multiple-value-bind (body status response-headers)
-          (dexador:post url
-                        :headers         headers
-                        :content         content
-                        :force-string    t
-                        :keep-alive      nil
-                        :max-redirects   0
-                        :connect-timeout 30
-                        :read-timeout    60)
+          (dexador:request url
+                           :method          ':post
+                           :headers         headers
+                           :content         content
+                           :force-string    t
+                           :keep-alive      nil
+                           :max-redirects   0
+                           :connect-timeout 30
+                           :read-timeout    60)
         (values (if (<= 300 status 399) "" body) status response-headers))
     (dexador.error:http-request-failed (condition)
       (values (or (dexador.error:response-body condition) "")
