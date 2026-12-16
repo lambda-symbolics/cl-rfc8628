@@ -313,8 +313,8 @@
                                                 :refresh-token token :expires-at 0))
            (manager  nil))
       (setf manager (refresh-test--manager
-                     :stored stale
-                     :responses (list (list (refresh-test--body "access_token" "new-access") 200))
+                     :stored      stale
+                     :responses   (list (list (refresh-test--body "access_token" "new-access") 200))
                      :lock-action (lambda ()
                                     (setf (refresh-test-source-credentials
                                            (credential-manager-primary-source manager))
